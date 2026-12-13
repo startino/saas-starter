@@ -4,6 +4,14 @@ import { PRIVATE_SUPABASE_SERVICE_ROLE } from "$env/static/private"
 import { PUBLIC_SUPABASE_URL } from "$env/static/public"
 import { createClient, type User } from "@supabase/supabase-js"
 import type { Database } from "$lib/supabase/supabase.types"
+import { sendViaSequenzy } from "./sequenzy"
+
+function shouldUseSequenzy(): boolean {
+  const provider = env.PRIVATE_EMAIL_PROVIDER?.toLowerCase()
+  if (provider === "sequenzy") return true
+  if (provider === "resend") return false
+  return Boolean(env.PRIVATE_SEQUENZY_API_KEY && !env.PRIVATE_RESEND_API_KEY)
+}
 
 // Sends an email to the admin email address.
 // Does not throw errors, but logs them.
@@ -20,6 +28,25 @@ export const sendAdminEmail = async ({
   }
 
   try {
+    if (shouldUseSequenzy()) {
+      if (!env.PRIVATE_SEQUENZY_API_KEY) {
+        return
+      }
+      await sendViaSequenzy(
+        {
+          from: env.PRIVATE_FROM_ADMIN_EMAIL || env.PRIVATE_ADMIN_EMAIL,
+          to: [env.PRIVATE_ADMIN_EMAIL],
+          subject: "ADMIN_MAIL: " + subject,
+          text: body,
+        },
+        {
+          apiKey: env.PRIVATE_SEQUENZY_API_KEY,
+          apiUrl: env.PRIVATE_SEQUENZY_API_URL,
+        },
+      )
+      return
+    }
+
     const resend = new Resend(env.PRIVATE_RESEND_API_KEY)
     const resp = await resend.emails.send({
       from: env.PRIVATE_FROM_ADMIN_EMAIL || env.PRIVATE_ADMIN_EMAIL,
@@ -113,7 +140,8 @@ export const sendTemplatedEmail = async ({
   template_name: string
   template_properties: Record<string, string>
 }) => {
-  if (!env.PRIVATE_RESEND_API_KEY) {
+  const useSequenzy = shouldUseSequenzy()
+  if (useSequenzy ? !env.PRIVATE_SEQUENZY_API_KEY : !env.PRIVATE_RESEND_API_KEY) {
     // email not configured.  Emails are optional so no error is thrown
     return
   }
@@ -151,6 +179,23 @@ export const sendTemplatedEmail = async ({
   }
 
   try {
+    if (useSequenzy && env.PRIVATE_SEQUENZY_API_KEY) {
+      await sendViaSequenzy(
+        {
+          from: from_email,
+          to: to_emails,
+          subject,
+          html: htmlBody,
+          text: plaintextBody,
+        },
+        {
+          apiKey: env.PRIVATE_SEQUENZY_API_KEY,
+          apiUrl: env.PRIVATE_SEQUENZY_API_URL,
+        },
+      )
+      return
+    }
+
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const email: any = {
       from: from_email,
